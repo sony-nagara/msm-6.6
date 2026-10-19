@@ -26,8 +26,13 @@
 #define PERIPH_SUBTYPE				0x05
 
 /* AB */
+#define AB_OUTPUT_VOLTAGE(chip)			(chip->ab_base + 0x41)
 #define PMD802X_AB_PULL_DOWN_CTL(chip)		(chip->ab_base + 0x47)
 #define PM8350B_AB_LDO_PD_CTL(chip)		(chip->ab_base + 0x78)
+
+/* AB_OUTPUT_VOLTAGE */
+#define AB_VOUT_MIN_UV				4600000
+#define AB_VOUT_STEP_UV				25000
 
 /* PM8350B_AB_LDO_PD_CTL */
 #define PM8350B_AB_PULLDN_EN_BIT		BIT(7)
@@ -38,6 +43,12 @@
 #define PMD802X_AB_PULLDN_STRENGTH_STRONG	1
 
 /* IBB */
+#define IBB_OUTPUT_VOLTAGE(chip)		(chip->ibb_base + 0x41)
+
+/* IBB_OUTPUT_VOLTAGE */
+#define IBB_VOUT_MIN_UV				800000
+#define IBB_VOUT_STEP_UV			25000
+
 #define IBB_PD_CTL(chip)			(chip->ibb_base + 0x47)
 
 /* IBB_PD_CTL */
@@ -67,6 +78,14 @@
 #define AMOLED_SDAM_OFFSET			0xB8
 #define SQM_TIMER_LOWER_LIMIT_MS		100
 #define SQM_TIMER_UPPER_LIMIT_MS		10000
+
+/* OLEDB */
+#define OLEDB_VOUT_PGM(chip)			(chip->oledb_base + 0x49)
+
+/* OLEDB_VOUT_PGM */
+#define OLEDB_VOUT_MASK				GENMASK(6, 0)
+#define OLEDB_VOUT_MIN_UV			4925000
+#define OLEDB_VOUT_STEP_UV			25000
 
 enum {
 	SPUR_MITIGATION_DISABLED,
@@ -235,6 +254,19 @@ static int amoled_ab_regulator_disable(struct regulator_dev *rdev)
 	return 0;
 }
 
+static int amoled_ab_regulator_get_voltage(struct regulator_dev *rdev)
+{
+	struct amoled_chip *chip  = rdev_get_drvdata(rdev);
+	u8 val;
+	int rc;
+
+	rc = amoled_read(chip, AB_OUTPUT_VOLTAGE(chip), &val, 1);
+	if (rc < 0)
+		return rc;
+
+	return AB_VOUT_MIN_UV + val * AB_VOUT_STEP_UV;
+}
+
 /* IBB regulator */
 
 static int amoled_ibb_regulator_is_enabled(struct regulator_dev *rdev)
@@ -260,21 +292,23 @@ static int amoled_ibb_regulator_disable(struct regulator_dev *rdev)
 	return 0;
 }
 
+static int amoled_ibb_regulator_get_voltage(struct regulator_dev *rdev)
+{
+	struct amoled_chip *chip  = rdev_get_drvdata(rdev);
+	u8 val;
+	int rc;
+
+	rc = amoled_read(chip, IBB_OUTPUT_VOLTAGE(chip), &val, 1);
+	if (rc < 0)
+		return rc;
+
+	return IBB_VOUT_MIN_UV + val * IBB_VOUT_STEP_UV;
+}
+
 /* common to AB and IBB */
 
 static int amoled_ab_ibb_regulator_set_voltage(struct regulator_dev *rdev,
 				int min_uV, int max_uV, unsigned int *selector)
-{
-	struct amoled_chip *chip  = rdev_get_drvdata(rdev);
-
-	/* HW controlled */
-	if (chip->ab.swire_control || chip->ibb.swire_control)
-		return 0;
-
-	return 0;
-}
-
-static int amoled_ab_ibb_regulator_get_voltage(struct regulator_dev *rdev)
 {
 	struct amoled_chip *chip  = rdev_get_drvdata(rdev);
 
@@ -401,7 +435,7 @@ static const struct regulator_ops amoled_ab_ops = {
 	.disable	= amoled_ab_regulator_disable,
 	.is_enabled	= amoled_ab_regulator_is_enabled,
 	.set_voltage	= amoled_ab_ibb_regulator_set_voltage,
-	.get_voltage	= amoled_ab_ibb_regulator_get_voltage,
+	.get_voltage	= amoled_ab_regulator_get_voltage,
 	.set_mode	= amoled_ab_ibb_regulator_set_mode,
 	.get_mode	= amoled_ab_ibb_regulator_get_mode,
 };
@@ -411,7 +445,7 @@ static const struct regulator_ops amoled_ibb_ops = {
 	.disable	= amoled_ibb_regulator_disable,
 	.is_enabled	= amoled_ibb_regulator_is_enabled,
 	.set_voltage	= amoled_ab_ibb_regulator_set_voltage,
-	.get_voltage	= amoled_ab_ibb_regulator_get_voltage,
+	.get_voltage	= amoled_ibb_regulator_get_voltage,
 	.set_mode	= amoled_ab_ibb_regulator_set_mode,
 	.get_mode	= amoled_ab_ibb_regulator_get_mode,
 	.set_load	= amoled_ibb_regulator_set_load,
@@ -457,12 +491,14 @@ static int amoled_oledb_regulator_set_voltage(struct regulator_dev *rdev,
 static int amoled_oledb_regulator_get_voltage(struct regulator_dev *rdev)
 {
 	struct amoled_chip *chip  = rdev_get_drvdata(rdev);
+	u8 val;
+	int rc;
 
-	/* HW controlled */
-	if (chip->oledb.swire_control)
-		return 0;
+	rc = amoled_read(chip, OLEDB_VOUT_PGM(chip), &val, 1);
+	if (rc < 0)
+		return rc;
 
-	return 0;
+	return OLEDB_VOUT_MIN_UV + (val & OLEDB_VOUT_MASK) * OLEDB_VOUT_STEP_UV;
 }
 
 static int amoled_oledb_regulator_set_mode(struct regulator_dev *rdev,
